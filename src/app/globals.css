@@ -1,0 +1,64 @@
+:root {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --color-ink-950: #07111f;
+  --color-ink-900: #10233a;
+  --color-ink-800: #173252;
+  --color-cyan-500: #32d2ff;
+  --color-cyan-300: #8be8ff;
+  --color-mint-400: #74f2ce;
+  --color-amber-400: #ffbf4d;
+  --color-red-400: #ff7d8b;
+  --color-panel: rgba(12, 24, 40, 0.74);
+  --color-border: rgba(139, 232, 255, 0.14);
+  --color-copy: #d6e4f1;
+  --color-muted: #93abc0;
+  --shadow-panel: 0 20px 60px rgba(0, 0, 0, 0.24);
+}
+
+@import "tailwindcss";
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-height: 100%;
+}
+
+body {
+  min-height: 100vh;
+  margin: 0;
+  background:
+    radial-gradient(circle at top left, rgba(50, 210, 255, 0.16), transparent 28%),
+    radial-gradient(circle at top right, rgba(116, 242, 206, 0.11), transparent 24%),
+    linear-gradient(180deg, #07111f 0%, #081523 45%, #06101a 100%);
+  color: var(--color-copy);
+  font-family: var(--font-sans), sans-serif;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+.panel {
+  border: 1px solid var(--color-border);
+  background: var(--color-panel);
+  box-shadow: var(--shadow-panel);
+  backdrop-filter: blur(18px);
+}
+
+.eyebrow {
+  color: var(--color-cyan-300);
+  font-size: 0.74rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}

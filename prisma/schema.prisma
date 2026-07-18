@@ -1,0 +1,200 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  PLATFORM_ADMIN
+  ORG_ADMIN
+  CSM
+  LEADERSHIP
+}
+
+enum HealthSignalType {
+  PRODUCT_USAGE
+  SUPPORT_TICKET_VOLUME
+  NPS
+  CONTRACT_VALUE
+  ENGAGEMENT
+}
+
+enum ScoreDirection {
+  HIGHER_IS_BETTER
+  LOWER_IS_BETTER
+}
+
+enum HealthStatus {
+  HEALTHY
+  WATCHLIST
+  AT_RISK
+}
+
+enum PlaybookType {
+  CHECK_IN_CALL
+  EBR_SCHEDULING
+  EXECUTIVE_ESCALATION
+}
+
+enum PlaybookRunStatus {
+  TODO
+  IN_PROGRESS
+  COMPLETED
+  SKIPPED
+}
+
+enum RenewalStatus {
+  ON_TRACK
+  AT_RISK
+  COMMITTED_EXPANSION
+  CHURNED
+}
+
+model Tenant {
+  id                 String               @id @default(cuid())
+  name               String
+  createdAt          DateTime             @default(now())
+  users              User[]
+  accounts           Account[]
+  sessions           Session[]
+  healthScoreConfigs HealthScoreConfig[]
+  healthSnapshots    AccountHealthSnapshot[]
+  playbookRuns       PlaybookRun[]
+  renewalForecasts   RenewalForecast[]
+  auditLogs          AuditLog[]
+}
+
+model User {
+  id              String            @id @default(cuid())
+  tenantId        String?
+  tenant          Tenant?           @relation(fields: [tenantId], references: [id])
+  name            String
+  email           String            @unique
+  role            UserRole
+  password        String
+  createdAt       DateTime          @default(now())
+  ownedAccounts   Account[]         @relation("AccountOwner")
+  sessions        Session[]
+  playbookRuns    PlaybookRun[]     @relation("PlaybookOwner")
+  renewalUpdates  RenewalForecast[] @relation("RenewalUpdatedBy")
+  auditLogs       AuditLog[]
+}
+
+model Session {
+  token     String   @id
+  tenantId  String?
+  tenant    Tenant?  @relation(fields: [tenantId], references: [id])
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+model Account {
+  id                 String                @id @default(cuid())
+  tenantId           String
+  tenant             Tenant                @relation(fields: [tenantId], references: [id])
+  ownerUserId        String
+  owner              User                  @relation("AccountOwner", fields: [ownerUserId], references: [id])
+  name               String
+  segment            String
+  contractValue      Int
+  renewalDate        DateTime
+  supportTier        String
+  usage30d           Int
+  supportTickets30d  Int
+  npsScore           Int
+  engagementScore30d Int
+  lastCsmTouchAt     DateTime
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+  healthSnapshots    AccountHealthSnapshot[]
+  playbookRuns       PlaybookRun[]
+  renewalForecasts   RenewalForecast[]
+}
+
+model HealthScoreConfig {
+  id         String                 @id @default(cuid())
+  tenantId   String
+  tenant     Tenant                 @relation(fields: [tenantId], references: [id])
+  version    Int
+  isActive   Boolean                @default(true)
+  createdAt  DateTime               @default(now())
+  components HealthScoreComponent[]
+}
+
+model HealthScoreComponent {
+  id            String            @id @default(cuid())
+  configId      String
+  config        HealthScoreConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
+  signalType    HealthSignalType
+  label         String
+  weightPercent Int
+  direction     ScoreDirection
+  floorValue    Int
+  targetValue   Int
+  orderIndex    Int
+}
+
+model AccountHealthSnapshot {
+  id           String       @id @default(cuid())
+  tenantId     String
+  tenant       Tenant       @relation(fields: [tenantId], references: [id])
+  accountId    String
+  account      Account      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  overallScore Int
+  status       HealthStatus
+  calculatedAt DateTime     @default(now())
+  breakdownJson Json
+
+  @@index([tenantId, accountId, calculatedAt])
+}
+
+model PlaybookRun {
+  id          String            @id @default(cuid())
+  tenantId    String
+  tenant      Tenant            @relation(fields: [tenantId], references: [id])
+  accountId   String
+  account     Account           @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  type        PlaybookType
+  status      PlaybookRunStatus
+  ownerUserId String
+  owner       User              @relation("PlaybookOwner", fields: [ownerUserId], references: [id])
+  dueDate     DateTime
+  notes       String
+  outcome     String?
+  completedAt DateTime?
+  createdAt   DateTime          @default(now())
+}
+
+model RenewalForecast {
+  id                      String        @id @default(cuid())
+  tenantId                String
+  tenant                  Tenant        @relation(fields: [tenantId], references: [id])
+  accountId               String
+  account                 Account       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  status                  RenewalStatus
+  confidencePercent       Int
+  forecastAmount          Int
+  notes                   String
+  attributedPlaybookRunId String?
+  updatedByUserId         String
+  updatedBy               User          @relation("RenewalUpdatedBy", fields: [updatedByUserId], references: [id])
+  updatedAt               DateTime      @updatedAt
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  actorUserId String
+  actor       User     @relation(fields: [actorUserId], references: [id])
+  entityType  String
+  entityId    String
+  action      String
+  metadata    Json
+  createdAt   DateTime @default(now())
+}
