@@ -97,7 +97,7 @@ Novel logic files: `prisma/schema.prisma`, `src/lib/domain/models.ts`, `src/repo
 Reviewer checks:
 - Verify tenant-owned models in `prisma/schema.prisma` all carry `tenantId` and relations that make sense.
 - Verify `src/repositories/contracts.ts` keeps services free from ORM-specific types.
-- Verify `src/repositories/mock/mock-repository-factory.ts` scopes every tenant-owned lookup with `assertTenantScope()`.
+- Verify `src/repositories/mock/mock-repository-factory.ts` scopes every tenant-owned lookup by tenant. Most reads go through `assertTenantScope()` (line 60); the health-config methods (lines 139, 146) and `replaceHealthSnapshots()` (line 133) compare `tenantId` inline instead, and `auditLogs.create()` (line 241) ignores the context entirely.
 Junior reviewer miss: approving the mock adapter without checking that it enforces the same tenant rules as the Prisma path.
 
 ### Slice 2 — Auth, RBAC, and route boundary
@@ -135,3 +135,33 @@ Reviewer checks:
 - Verify `src/hooks/use-account-detail.ts` invalidates both detail and list queries after mutations.
 - Verify `src/tests/platform-behavior.test.ts` targets auth, validation, transition, and tenant isolation failures.
 Junior reviewer miss: approving the UI because it looks complete without checking whether its hooks invalidate enough cached data after mutations.
+
+## Retrospective: what review of these slices should have caught
+
+The slices above describe the intended design. A later line-by-line pass found the following. Each item is confirmed in code; none are fixed in this repo.
+
+| Slice | Finding | Evidence | Severity |
+| --- | --- | --- | --- |
+| 2 | Handler errors bypass the wrapper's error mapping because the handler is returned unawaited | `src/lib/middleware/with-route-contract.ts:65` | High: every typed 400/401/404 from services and login is lost |
+| 2 | Password check always uses the mock map, even in Prisma mode | `src/lib/auth/session.ts:15,79` | High for any real deployment |
+| 2 | Platform-admin tenant choice is not validated against existing tenants | `session.ts:83` | Medium |
+| 2 | Session token returned in the login JSON as well as the `httpOnly` cookie | `src/app/api/auth/login/route.ts:21` | Low to medium |
+| 1 | Prisma playbook update writes before the tenant check | `src/repositories/prisma/prisma-playbook-repository.ts:88-99` | Medium (guarded by the service today) |
+| 1 | No unique `(tenantId, version)` on configs or `(tenantId, accountId)` on forecasts | `prisma/schema.prisma:119-127,173-187` | Medium |
+| 3 | Engine trusts weights and floor/target spacing; only Zod guards them | `src/lib/scoring/health-score-engine.ts:39-53,90-92` | Medium if rows bypass the API |
+| 4 | Transitions are check-then-write, so concurrent requests both succeed | `src/services/playbook-service.ts:60-77` | Medium |
+| 4 | `ownerUserId` on playbook creation is not checked against the tenant | `src/lib/validation/account-schemas.ts:24` | Medium |
+| 4 | Seed forecast attributes an `IN_PROGRESS` playbook, violating the service rule | `src/repositories/mock/mock-data.ts:133,152` | Low (data quality) |
+| 5 | Tests drive only one path through the real wrapper | `src/tests/platform-behavior.test.ts` | Explains why the first item survived |
+
+Checks that came back clean: no header-trusted identity or default mock user (identity is cookie-plus-server-session only, `session.ts:41-54`); no stray `*/` inside block comments; every tenant-owned read in both adapters filters by `tenantId`; body `ZodError`s do map to `400` (`with-route-contract.ts:80-91`); and the snapshot replace is transactional in Prisma (`prisma-account-repository.ts:136-151`).
+
+### Decision revisited: synchronous recalculation on config publish
+
+The senior note at `src/services/health-score-config-service.ts:46` argues for coupling publish and recalculation. The trade-off, made explicit:
+
+1. Keep it synchronous (current). Pros: the response carries the new snapshots, and the UI never shows "new config, old scores". Cons: request latency grows with tenant size, and a recalculation failure after the config write leaves a new active config with old snapshots, because there is no transaction across the two.
+2. Enqueue recalculation and mark snapshots stale. Pros: fast publish, retries. Cons: requires a queue and a "stale" indicator in the UI.
+3. Version-pin snapshots (store `configVersion` on each snapshot). Pros: the UI can show which formula produced a score. Cons: a schema change; `AccountHealthSnapshot` has no version column today (`schema.prisma:142-154`).
+
+For a teaching codebase option 1 is right; option 3 is the cheapest step toward production honesty.

@@ -54,3 +54,43 @@ Risk if wrong: The product’s primary signal loses credibility because the visi
 Where to look: `src/lib/middleware/with-route-contract.ts` — the wrapper decides when a request is authenticated, validated, and allowed to continue.
 Also see: `src/app/api/accounts/route.ts` for a thin route using that boundary cleanly.
 Risk if wrong: Security and validation rules become scattered, inconsistent, and hard to audit.
+
+## Line anchors for the concepts above
+
+| Concept | Primary anchor | Supporting anchor |
+| --- | --- | --- |
+| Service layer | `src/services/account-service.ts:17-30` (`listAccountPortfolio`) | `account-service.ts:32-61` (`getAccountDetail`) |
+| Repository pattern | `src/repositories/contracts.ts:63-140` | `src/repositories/repository-factory.ts:18-30` |
+| Zod validation boundary | `src/lib/validation/health-score-schemas.ts:15-73` | `src/lib/middleware/with-route-contract.ts:61-63,80-91` |
+| Auth/session flow | `src/lib/auth/session.ts:41-54,71-108` | `src/app/api/auth/login/route.ts:17-35` |
+| RBAC | `src/lib/auth/permissions.ts:14-48` | `with-route-contract.ts:47-55` |
+| Multi-tenancy | `src/repositories/mock/mock-repository-factory.ts:60-65` | `src/repositories/prisma/prisma-account-repository.ts:19-37` |
+| State transitions | `src/services/playbook-service.ts:21-26,54-90` | `src/lib/validation/playbook-schemas.ts:15-28` |
+| Audit logging | `src/services/audit-log-service.ts:15-37` | calls at `health-score-config-service.ts:28`, `health-score-service.ts:27`, `playbook-service.ts:41,79`, `renewal-forecast-service.ts:65` |
+| Background job | `src/jobs/recalculate-tenant-health-scores.ts:15-17` | `src/app/api/admin/jobs/recalculate-health/route.ts:16-30` |
+| Scoring engine | `src/lib/scoring/health-score-engine.ts:39-103` | `prisma/schema.prisma:119-140` |
+
+Two caveats the concept list above glosses over:
+
+- **Zod boundary:** the claim "invalid payloads are rejected before business logic" holds for request bodies. The account-list query string is parsed inside the handler (`src/app/api/accounts/route.ts:22`), outside the wrapper's effective error mapping, so a bad `status` value surfaces as a server error, not `400`.
+- **Audit logging:** every audit call runs after the data write and outside any transaction. If the audit insert fails, the mutation has already happened and the caller sees an error for a change that did persist. The senior note at `audit-log-service.ts:26` asks for loud failure, which this provides, but not atomicity.
+
+## Async error propagation (a negative example)
+Where to look: `src/lib/middleware/with-route-contract.ts:65` — `return handler(...)` inside `try` without `await`.
+Also see: `docs/architecture/request-lifecycle.md` for the table of which errors are mapped and which escape.
+Risk if wrong: Every typed `AppError` thrown by a service loses its status code at the HTTP boundary. This is the most consequential bug in the codebase, and it is one keyword long.
+
+## Check-then-act concurrency (absent by design, worth learning)
+Where to look: `src/services/playbook-service.ts:60-77` reads, checks, then writes without a condition. `src/repositories/prisma/prisma-health-config-repository.ts:48-62` computes the next version outside its transaction.
+Also see: `src/repositories/prisma/prisma-account-repository.ts:136-151` for the one place a Prisma `$transaction` is used for atomic replace.
+Risk if wrong: Two users acting on the same playbook, or publishing configs at the same moment, produce double audits or duplicate version numbers.
+
+## Cache invalidation as product behavior
+Where to look: `src/hooks/use-account-detail.ts:72-78` — a status change invalidates detail, the account list (active playbook counts), and renewal forecasts (attribution eligibility).
+Also see: `src/hooks/use-health-score-config.ts:39-45` and `src/hooks/use-bootstrap.ts:51-59` (login invalidates five query keys).
+Risk if wrong: The server is correct but the screen is stale, which users report as "the score didn't update".
+
+## Derived state instead of effects
+Where to look: `src/components/dashboard-app.tsx:46-54` — `selectedAccountId` is computed from the stored choice and the loaded list during render, with no `useEffect` sync.
+Also see: `src/components/login-panel.tsx:37-38` for simple initial-state seeding from props.
+Risk if wrong: Effect-driven sync produces flicker and stale selections after filters change.
